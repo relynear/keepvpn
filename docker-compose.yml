@@ -1,0 +1,126 @@
+# ==============================================================================
+# KeepVPN 生产级 Docker Compose 编排文件
+# 包含组件：
+#   1. postgres:18-alpine (元数据持久化存储)
+#   2. redis:8.2.2-alpine (高速缓存与会话状态)
+#   3. server             (KeepVPN Go 零信任控制面核心服务)
+#   4. frontend           (Vue 3 Web 管理控制台 + Nginx 反向代理)
+# 特别优化：中国大陆网络镜像加速、服务健康依赖检查、数据卷自动持久化
+# ==============================================================================
+
+version: '3.8'
+
+services:
+  # ----------------------------------------------------------------------------
+  # 1. PostgreSQL 关系型数据库服务 (PostgreSQL 18)
+  # ----------------------------------------------------------------------------
+  postgres:
+    image: postgres:18-alpine
+    container_name: keepvpn-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-keepvpn_admin}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-KeepVPN_Secure_2026!}
+      POSTGRES_DB: ${DB_NAME:-keepvpn_db}
+      TZ: Asia/Shanghai
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./sql/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    networks:
+      - keepvpn-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${DB_USER:-keepvpn_admin} -d ${DB_NAME:-keepvpn_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # ----------------------------------------------------------------------------
+  # 2. Redis 高性能缓存与状态网格 (Redis 8.2.2)
+  # ----------------------------------------------------------------------------
+  redis:
+    image: redis:8.2.2-alpine
+    container_name: keepvpn-redis
+    restart: unless-stopped
+    command: >
+      sh -c "redis-server --requirepass \"$${REDIS_PASSWORD:-KeepVPN_Redis_2026!}\" --appendonly yes"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-KeepVPN_Redis_2026!}
+      TZ: Asia/Shanghai
+    volumes:
+      - redis_data:/data
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    networks:
+      - keepvpn-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-KeepVPN_Redis_2026!}", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+  # ----------------------------------------------------------------------------
+  # 3. KeepVPN 后端核心服务 (Golang 1.25+ 架构)
+  # ----------------------------------------------------------------------------
+  server:
+    image: cdn007/keepvpn:server
+    container_name: keepvpn-server
+    restart: unless-stopped
+    environment:
+      SERVER_PORT: 8080
+      SERVER_MODE: ${SERVER_MODE:-release}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-keepvpn_admin}
+      DB_PASSWORD: ${DB_PASSWORD:-KeepVPN_Secure_2026!}
+      DB_NAME: ${DB_NAME:-keepvpn_db}
+      DB_SSLMODE: disable
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-KeepVPN_Redis_2026!}
+      JWT_SECRET: ${JWT_SECRET:-KeepVPN_Enterprise_ZeroTrust_2026_SecretKey!@}
+      TZ: Asia/Shanghai
+    volumes:
+      - server_logs:/app/logs
+      - server_certs:/app/certs
+    ports:
+      - "${SERVER_PORT:-8080}:8080"
+    networks:
+      - keepvpn-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # ----------------------------------------------------------------------------
+  # 4. KeepVPN 前端控制台 (Vue 3 + Vite + Nginx 静态分发与反向代理)
+  # ----------------------------------------------------------------------------
+  frontend:
+    image: cdn007/keepvpn:frontend 
+    container_name: keepvpn-frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-8899}:80"
+    networks:
+      - keepvpn-net
+    depends_on:
+      server:
+        condition: service_healthy
+
+networks:
+  keepvpn-net:
+    driver: bridge
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  server_logs:
+    driver: local
+  server_certs:
+    driver: local

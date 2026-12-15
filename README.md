@@ -151,7 +151,7 @@ cp .env.example .env
 vim .env
 
 # 3. 一键构建并后台启动全部服务 (PostgreSQL 18 + Redis 8.2.2 + Go 后端 + Nginx 前端)
-docker compose up -d --build
+docker compose up -d
 
 # 4. 查看集群容器健康状态
 docker compose ps
